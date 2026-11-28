@@ -539,11 +539,12 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
     $('liveStatus').classList.toggle('on', sharedLive);
     $('liveStatusText').textContent = sharedLive
       ? `실시간으로 업데이트 중 · 개인별 최고 기록 · ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} 갱신`
+      : db && lastErr ? `랭킹 서버 오류: ${lastErr}`
       : db ? '랭킹 서버에 연결하는 중입니다. 지금은 이 기기의 기록만 보입니다.'
       : '랭킹 서버가 연결되지 않아 이 기기의 기록만 보입니다.';
     const ol = $('rank');
     fill(ol, rows, 0);
-    $('rankNote').textContent = localOnly ? '이번 결과는 이 기기에만 저장했습니다.'
+    $('rankNote').textContent = localOnly ? `이번 결과는 이 기기에만 저장했습니다.${lastErr ? ' (서버 오류: ' + lastErr + ')' : ''}`
       : sharedLive ? '개인별 최고 기록입니다.' : '이 기기에 저장된 개인별 최고 기록입니다.';
     const me = ol.querySelector('.me');
     if (me) ol.scrollTop = Math.max(0, me.offsetTop - ol.clientHeight / 2);
@@ -567,10 +568,15 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
     if (localRows.length > 200) localRows = localRows.slice(-200);
     try { localStorage.setItem(LS, JSON.stringify(localRows)); } catch (e) {}
     if (db) db.from('scores').insert({ team: run.team, who: run.who, won: run.won, secs: run.time, found: run.found, goal: run.goal, played_at: run.at })
-      .then(({ error }) => { if (error) { localOnly = true; renderRank(); } }, () => { localOnly = true; renderRank(); });
+      .then(({ error }) => { if (error) { noteErr(error); localOnly = true; renderRank(); } }, e => { noteErr(e); localOnly = true; renderRank(); });
   }
   /* shared ranking lives in a Supabase table; config.js supplies the project URL and public key */
   const fromRow = r => r && clean({ team: r.team, who: r.who, won: r.won, time: r.secs, found: r.found, goal: r.goal, at: r.played_at });
+  let lastErr = '';
+  function noteErr(e) {
+    lastErr = e ? [e.code, e.message || String(e)].filter(Boolean).join(' ') : '';
+    if (e) console.error('ranking server:', e);
+  }
   function connect() {
     const cfg = window.SUPABASE_CONFIG;
     if (!cfg || !cfg.url || !cfg.key || !window.supabase) { renderRank(); return; }
@@ -586,7 +592,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
         if (error) throw error;
         sharedRows = data.map(fromRow).filter(Boolean);
         sharedLive = true;
-      } catch (e) { sharedLive = false; }
+      } catch (e) { sharedLive = false; noteErr(e); }
       loading = false;
       renderRank();
     }
