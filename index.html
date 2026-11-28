@@ -10,8 +10,7 @@ body { margin: 0; font: 14px/1.4 system-ui, -apple-system, sans-serif; }
 img { max-width: 100%; }
 [hidden] { display: none !important; }
 </style>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 </head>
 <body>
@@ -567,21 +566,42 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
     localRows.push(run);
     if (localRows.length > 200) localRows = localRows.slice(-200);
     try { localStorage.setItem(LS, JSON.stringify(localRows)); } catch (e) {}
-    if (db) db.collection('scores').add(run).catch(() => { localOnly = true; renderRank(); });
+    if (db) db.from('scores').insert({ team: run.team, who: run.who, won: run.won, secs: run.time, found: run.found, goal: run.goal, played_at: run.at })
+      .then(({ error }) => { if (error) { localOnly = true; renderRank(); } }, () => { localOnly = true; renderRank(); });
   }
-  /* shared ranking lives in Firebase Firestore; config.js supplies the project settings */
+  /* shared ranking lives in a Supabase table; config.js supplies the project URL and public key */
+  const fromRow = r => r && clean({ team: r.team, who: r.who, won: r.won, time: r.secs, found: r.found, goal: r.goal, at: r.played_at });
   function connect() {
-    const cfg = window.FIREBASE_CONFIG;
-    if (!cfg || !cfg.projectId || !window.firebase) { renderRank(); return; }
-    try {
-      firebase.initializeApp(cfg);
-      db = firebase.firestore();
-    } catch (e) { db = null; renderRank(); return; }
-    db.collection('scores').orderBy('at', 'desc').limit(2000).onSnapshot(snap => {
-      sharedRows = snap.docs.map(x => clean(x.data())).filter(Boolean);
-      if (!snap.metadata.fromCache) sharedLive = true;
+    const cfg = window.SUPABASE_CONFIG;
+    if (!cfg || !cfg.url || !cfg.key || !window.supabase) { renderRank(); return; }
+    try { db = window.supabase.createClient(cfg.url, cfg.key, { auth: { persistSession: false } }); }
+    catch (e) { db = null; renderRank(); return; }
+    let realtime = false, loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      try {
+        const { data, error } = await db.from('scores').select('team,who,won,secs,found,goal,played_at')
+          .order('played_at', { ascending: false }).limit(2000);
+        if (error) throw error;
+        sharedRows = data.map(fromRow).filter(Boolean);
+        sharedLive = true;
+      } catch (e) { sharedLive = false; }
+      loading = false;
       renderRank();
-    }, () => { sharedLive = false; renderRank(); });
+    }
+    load();
+    db.channel('scores-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'scores' }, msg => {
+        const r = fromRow(msg.new);
+        if (r) { sharedRows.push(r); renderRank(); }
+      })
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') { realtime = true; load(); }
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') realtime = false;
+      });
+    /* if the live channel drops, fall back to re-reading every 10 seconds */
+    setInterval(() => { if (!realtime && !document.hidden) load(); }, 10000);
   }
   connect();
 

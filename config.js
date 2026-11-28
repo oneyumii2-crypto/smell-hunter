@@ -1,3 +1,7 @@
-/* Firebase 웹 앱 설정을 여기에 붙여 넣으세요 (Firebase 콘솔 → 프로젝트 설정 → 내 앱 → SDK 설정 및 구성).
-   이 값은 웹 앱용 공개 설정이라 비밀번호가 아닙니다. 비워 두면 기록은 각 기기에만 저장됩니다. */
-window.FIREBASE_CONFIG = null;
+/* Supabase 연결 설정 (Supabase 대시보드 → Project Settings → API).
+   url과 anon public 키는 웹 페이지용 공개 값입니다. service_role 키는 절대 넣지 마세요.
+   key가 비어 있으면 기록은 각 기기에만 저장됩니다. */
+window.SUPABASE_CONFIG = {
+  url: 'https://kmvcrqlfegiyunoxyhmh.supabase.co',
+  key: ''
+};
