@@ -27,3 +27,5 @@ create policy "anyone can add a score" on public.scores
 grant select, insert on public.scores to anon, authenticated;
 
 alter publication supabase_realtime add table public.scores;
+notify pgrst, 'reload schema';
+
