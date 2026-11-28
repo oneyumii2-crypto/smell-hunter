@@ -3,5 +3,5 @@
    key가 비어 있으면 기록은 각 기기에만 저장됩니다. */
 window.SUPABASE_CONFIG = {
   url: 'https://kmvcrqlfegiyunoxyhmh.supabase.co',
-  key: ''
+  key: 'sb_publishable_lJXFJg-PRvqJ9J6p09U0SA_Gmd7QXbk'
 };
