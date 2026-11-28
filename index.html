@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>냄새 이모지 찾기</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root { color-scheme: light; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+img { max-width: 100%; }
+[hidden] { display: none !important; }
+</style>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+</head>
+<body>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap">
+<style>
+/* Layout: one screen. A pill status bar on top (target, 5 slots, clock), the forest board fills the rest. */
+:root {
+  --bg: #f6efe2;
+  --panel: #fffaf0;
+  --line: #e6d6bd;
+  --ink: #3a4a22;
+  --muted: #7d7a5c;
+  --accent: #6aa82a;
+  --warn: #d9603b;
+  --slot: #f3e6d0;
+  --veil: rgba(255, 250, 240, .72);
+  --display: "Jua", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --body: "Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #172015; --panel: #202b1c; --line: #34432c; --ink: #e9f0d6; --muted: #a3ad8b;
+    --accent: #9bd14a; --warn: #f08a62; --slot: #2a3724; --veil: rgba(23, 32, 21, .72);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #172015; --panel: #202b1c; --line: #34432c; --ink: #e9f0d6; --muted: #a3ad8b;
+  --accent: #9bd14a; --warn: #f08a62; --slot: #2a3724; --veil: rgba(23, 32, 21, .72);
+  color-scheme: dark;
+}
+
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-block: 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  box-sizing: border-box;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* status bar */
+.bar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 4vw, 40px);
+  min-height: 64px;
+  padding: 8px 20px 12px;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.target { width: 52px; height: 52px; flex: none; }
+.target img { width: 100%; height: 100%; display: block; }
+.slots { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; justify-content: center; gap: clamp(3px, 1.2vw, 12px); }
+.overlay[hidden] { display: none; }
+.slot {
+  flex: 0 1 clamp(26px, 7vw, 36px);
+  min-width: 5px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--slot);
+  border: 2px solid var(--line);
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+}
+.slot { position: relative; }
+.slot img { position: absolute; left: -9%; top: -9%; width: 118%; height: 118%; max-width: none; transform: scale(0); transition: transform .28s cubic-bezier(.3, 1.6, .5, 1); }
+.slot.on { border-color: transparent; background: transparent; }
+.slot.on img { transform: scale(1); }
+.clock {
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  min-width: 3.2ch;
+  text-align: right;
+  color: var(--ink);
+}
+.clock.low { color: var(--warn); }
+.clock small { font-size: 15px; color: var(--muted); margin-left: 2px; }
+.fuse { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--slot); }
+.fuse i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left center; }
+.fuse.low i { background: var(--warn); }
+
+/* board */
+.board {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: 28px;
+  overflow: hidden;
+}
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+.board.shake { animation: shake .22s; }
+@keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--veil);
+}
+.overlay.end { align-items: flex-end; background: transparent; pointer-events: none; }
+.card {
+  pointer-events: auto;
+  width: min(100%, 360px);
+  box-sizing: border-box;
+  padding: 22px 22px 20px;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+.card h1 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 30px; line-height: 1.15; text-wrap: balance; }
+.card p { margin: 0; line-height: 1.55; color: var(--muted); text-wrap: pretty; }
+.card { max-height: 100%; overflow: auto; }
+.rankbox { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.rankbox h2 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 18px; }
+.rank { list-style: none; margin: 0; padding: 0; max-height: 9.6em; overflow: auto; border: 2px solid var(--line); border-radius: 14px; text-align: left; }
+.rank li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 12px; font-variant-numeric: tabular-nums; }
+.rank li + li { border-top: 1px solid var(--line); }
+.rank .no { font-family: var(--display); color: var(--muted); }
+.rank .tm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank .rs { font-family: var(--display); }
+.rank li.me { background: var(--slot); }
+.rank li.me .tm { font-weight: 700; }
+.card .note { font-size: 13px; }
+.entry { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.entry label { font-size: 14px; color: var(--muted); }
+.entry input {
+  width: 100%; box-sizing: border-box; text-align: center;
+  font-family: var(--display); font-size: 20px; color: var(--ink);
+  background: var(--bg); border: 2px solid var(--line); border-radius: 999px; padding: 8px 14px 6px;
+  -webkit-user-select: text; user-select: text;
+}
+.entry input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.card .err { font-size: 14px; color: var(--warn); }
+.card .golive { font-size: 15px; color: var(--ink); }
+.card .golive:focus-visible, .live a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+/* live ranking board (#ranking), for a second screen or projector */
+.live {
+  position: fixed; inset: 0; z-index: 20;
+  background: var(--bg);
+  overflow: auto;
+  padding-block: max(20px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.live-in { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.live-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.live-head img { width: 48px; height: 48px; }
+.live-head h1 { margin: 0; flex: 1; min-width: 0; font-family: var(--display); font-weight: 400; font-size: clamp(26px, 5vw, 40px); }
+.live-head a { color: var(--ink); font-size: 15px; }
+.status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.status.on .dot { background: var(--accent); animation: blink 1.6s infinite; }
+@keyframes blink { 50% { opacity: .35; } }
+.live .rank { max-height: none; background: var(--panel); font-size: clamp(17px, 2.6vw, 24px); }
+.live .rank li { padding: 10px 16px; grid-template-columns: 2.4em minmax(0, 1fr) auto; }
+.live .rank li:nth-child(1) .no { color: #c9971b; }
+.live .rank li:nth-child(2) .no { color: #8d9aa3; }
+.live .rank li:nth-child(3) .no { color: #b06a37; }
+.rank li.new { animation: flash 2.4s ease-out; }
+@keyframes flash { 0%, 30% { background: var(--slot); } 100% { background: transparent; } }
+.live .empty { margin: 0; padding: 24px 16px; text-align: center; color: var(--muted); background: var(--panel); border: 2px solid var(--line); border-radius: 14px; }
+@media (prefers-reduced-motion: reduce) { .status.on .dot, .rank li.new { animation: none; } }
+button {
+  margin-top: 6px;
+  font-family: var(--display);
+  font-size: 20px;
+  color: #fffdf0;
+  background: #5f9a22;
+  border: 0;
+  border-bottom: 4px solid #3d6b17;
+  border-radius: 999px;
+  padding: 10px 34px 8px;
+  cursor: pointer;
+}
+button:hover { background: #6aa82a; }
+button:active { transform: translateY(2px); border-bottom-width: 2px; }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .board.shake { animation: none; }
+  .slot img { transition: none; }
+}
+</style>
+
+<header class="bar" aria-label="게임 현황">
+  <div class="target" title="찾을 얼굴"><img id="targetImg" alt="찾아야 하는 냄새 얼굴"></div>
+  <div class="slots" id="slots" role="img" aria-label="찾은 개수 0 / 5"></div>
+  <div class="clock" id="clock" aria-live="off">10.0<small>초</small></div>
+  <div class="fuse" id="fuse"><i id="fuseBar"></i></div>
+</header>
+
+<main class="board" id="board">
+  <canvas id="cv" aria-label="떠다니는 숲 그림들. 냄새 얼굴을 눌러서 찾으세요."></canvas>
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <h1 id="ovTitle">냄새 이모지 찾기</h1>
+      <p id="ovText">떠다니는 숲 사이에 숨은 냄새 얼굴 5개를 10초 안에 모두 누르세요. 잘못 누르면 찾아야 할 얼굴이 하나씩 늘어납니다.</p>
+      <div class="rankbox" id="rankBox" hidden>
+        <h2>랭킹</h2>
+        <ol class="rank" id="rank"></ol>
+        <p class="note" id="rankNote"></p>
+      </div>
+      <form class="entry" id="form" novalidate>
+        <label for="team">팀 이름</label>
+        <input id="team" name="team" type="text" maxlength="12" autocomplete="off" placeholder="예: 유미팀">
+        <label for="who">이름</label>
+        <input id="who" name="who" type="text" maxlength="12" autocomplete="off" placeholder="예: 유미">
+        <p class="err" id="teamErr" hidden>팀 이름과 이름을 모두 입력하세요.</p>
+        <button id="go" type="submit">시작</button>
+      </form>
+      <a class="golive" href="#ranking">실시간 랭킹 화면 열기</a>
+    </div>
+  </div>
+</main>
+
+<section class="live" id="live" hidden aria-label="실시간 랭킹">
+  <div class="live-in">
+    <div class="live-head">
+      <img id="liveFace" alt="">
+      <h1>실시간 랭킹</h1>
+      <a href="#">게임으로 돌아가기</a>
+    </div>
+    <p class="status" id="liveStatus"><span class="dot"></span><span id="liveStatusText">랭킹을 불러오는 중입니다.</span></p>
+    <ol class="rank" id="liveRank"></ol>
+    <p class="empty" id="liveEmpty" hidden>아직 기록이 없습니다. 첫 팀이 게임을 마치면 여기에 바로 나타납니다.</p>
+  </div>
+</section>
+
+<script>
+(() => {
+  const TIME = 10, TARGETS = 5;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- sprites, drawn as SVG ---------- */
+  const G = '#3d6b17', B = '#7a4a1c';
+  const svg = inner => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" fill="none" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">${inner}</svg>`;
+  const flower = (fill, edge, mid) => {
+    let p = '';
+    for (let i = 0; i < 5; i++) {
+      const a = (-90 + 72 * i) * Math.PI / 180;
+      p += `<circle cx="${(32 + 14 * Math.cos(a)).toFixed(1)}" cy="${(32 + 14 * Math.sin(a)).toFixed(1)}" r="10.5" fill="${fill}" stroke="${edge}"/>`;
+    }
+    return svg(p + `<circle cx="32" cy="32" r="7" fill="${mid}" stroke="${edge}" stroke-width="2"/>`);
+  };
+  const ART = {
+    face: svg(`<circle cx="32" cy="32" r="26" fill="#a2d02c" stroke="${G}"/>
+      <path d="M14 22q6-10 16-12" stroke="#c9ea6a" stroke-width="3"/>
+      <circle cx="16" cy="41" r="6.5" fill="#7fb51f"/><circle cx="48" cy="41" r="6.5" fill="#7fb51f"/>
+      <path d="M17 21l9 5-9 5M47 21l-9 5 9 5M21 45q2.7-5 5.5 0t5.5 0t5.500 0t5.500 0" stroke="#2f5212" stroke-width="3.2"/>`),
+    tree: svg(`<path d="M28 38h8v19h-8z" fill="#b9793a" stroke="${B}"/>
+      <path d="M32 6c7 0 12 4 13 9 6 1 10 6 10 12 0 8-7 13-15 13H24C16 40 9 35 9 27c0-6 4-11 10-12 1-5 6-9 13-9z" fill="#8cc63f" stroke="${G}"/>
+      <path d="M20 22c2-4 6-7 11-7" stroke="#bfe56a"/>`),
+    pine: svg(`<path d="M28 49h8v10h-8z" fill="#b9793a" stroke="${B}"/>
+      <path d="M32 4 20 21h6L16 35h7L12 50h40L41 35h7L38 21h6z" fill="#6aa84f" stroke="#35651f"/>`),
+    yellow: flower('#ffd84d', '#c08a12', '#f5a623'),
+    white: flower('#fffdf0', '#a99c72', '#ffd84d'),
+    leaf: svg(`<path d="M12 52C9 30 24 12 52 10c3 25-12 43-40 42z" fill="#9bd14a" stroke="${G}"/>
+      <path d="M13 51C23 39 34 28 45 17" stroke="${G}" stroke-width="2.2"/>`),
+    clover: svg(`<path d="M32 36q3 14 13 21" stroke="${G}" stroke-width="3.5"/>
+      <circle cx="21" cy="21" r="12" fill="#7cc13a" stroke="${G}"/><circle cx="43" cy="21" r="12" fill="#7cc13a" stroke="${G}"/>
+      <circle cx="21" cy="42" r="12" fill="#7cc13a" stroke="${G}"/><circle cx="43" cy="42" r="12" fill="#7cc13a" stroke="${G}"/>
+      <circle cx="32" cy="31.500" r="9" fill="#7cc13a"/>`),
+    pad: svg(`<path d="M32 32 51 16A25 25 0 1 0 57 32z" fill="#8fce3c" stroke="${G}"/>
+      <path d="M32 32 14 22M32 32 16 46M32 32 36 54M32 32 30 9" stroke="#6fae2a" stroke-width="2"/>`),
+    acorn: svg(`<path d="M17 28h30c0 14-7 26-15 29-8-3-15-15-15-29z" fill="#f2c36b" stroke="#a06a22"/>
+      <path d="M13 29c0-11 8-17 19-17s19 6 19 17z" fill="#b9793a" stroke="${B}"/>
+      <path d="M32 12V6" stroke="${B}" stroke-width="3.5"/>`),
+    cone: svg(`<path d="M32 6c12 4 18 16 18 28S42 58 32 58 14 46 14 34 20 10 32 6z" fill="#cf9150" stroke="${B}"/>
+      <path d="M24 16q4 5 8 0q4 5 8 0M18 27q7 6 14 0q7 6 14 0M15 38q8 6 17 0q9 6 17 0M20 49q6 5 12 0q6 5 12 0" stroke="${B}" stroke-width="2.4"/>`),
+    shroom: svg(`<path d="M25 36h14l3 18a4 4 0 0 1-4 4H26a4 4 0 0 1-4-4z" fill="#fff6e0" stroke="#a88a5a"/>
+      <path d="M8 37c0-15 10-27 24-27s24 12 24 27z" fill="#f2603c" stroke="#a8361c"/>
+      <circle cx="23" cy="24" r="4.500" fill="#fff6e0"/><circle cx="40" cy="20" r="3.500" fill="#fff6e0"/><circle cx="44" cy="31" r="3" fill="#fff6e0"/>`),
+    log: svg(`<g transform="rotate(-20 32 32)"><rect x="7" y="20" width="50" height="24" rx="12" fill="#cf9150" stroke="${B}"/>
+      <ellipse cx="15" cy="32" rx="7.500" ry="11.500" fill="#f6dba6" stroke="${B}"/>
+      <ellipse cx="15" cy="32" rx="3" ry="5" stroke="#cf9150" stroke-width="2"/><path d="M30 27h14M34 37h12" stroke="${B}" stroke-width="2"/></g>`),
+    rock: svg(`<path d="M8 50c0-12 8-22 24-22s24 10 24 22c0 4-4 6-8 6H16c-4 0-8-2-8-6z" fill="#aaa69c" stroke="#6f6b62"/>
+      <path d="M10 42c2-12 10-20 22-20s20 8 22 20c-4 4-7-2-11 1s-7 3-11 0-7 3-11 0-7 3-11-1z" fill="#9bd14a" stroke="${G}"/>`),
+    wreath: svg(`<circle cx="32" cy="32" r="18" stroke="${G}" stroke-width="15"/><circle cx="32" cy="32" r="18" stroke="#8fce3c" stroke-width="9"/>
+      <circle cx="32" cy="32" r="18" stroke="#6fae2a" stroke-width="2.500" stroke-dasharray="1 9"/>`),
+    fern: svg(`<path d="M22 58c-9-14-9-34 5-44 12-8 27 0 25 14-2 12-18 14-20 4-1-6 6-9 9-4" stroke="${G}" stroke-width="13"/>
+      <path d="M22 58c-9-14-9-34 5-44 12-8 27 0 25 14-2 12-18 14-20 4-1-6 6-9 9-4" stroke="#9bd14a" stroke-width="7"/>`),
+    bush: svg(`<path d="M32 8c6 0 10 3 12 7 7 1 12 7 12 15s-4 13-9 16c-3 6-9 10-15 10s-12-4-15-10C12 43 8 38 8 30s5-14 12-15c2-4 6-7 12-7z" fill="#86c232" stroke="${G}"/>
+      <path d="M19 27q4-7 11-6M35 43q6 1 9-5" stroke="#bfe56a"/>`)
+  };
+  /* everything except the face is repainted in greens, so colour gives nothing away */
+  const GREEN = {
+    '#7a4a1c': G, '#35651f': G, '#c08a12': G, '#a99c72': G, '#a06a22': G, '#a88a5a': G, '#a8361c': G, '#6f6b62': G,
+    '#b9793a': '#5f9a22', '#ffd84d': '#b9e04f', '#f5a623': '#6fae2a', '#fffdf0': '#dcf29a', '#f2c36b': '#a9d84a',
+    '#cf9150': '#7fb83a', '#f6dba6': '#cfeb86', '#fff6e0': '#cfeb86', '#f2603c': '#6aa82a', '#aaa69c': '#6f9a3a'
+  };
+  for (const k in ART) if (k !== 'face') ART[k] = ART[k].replace(/#[0-9a-f]{6}/g, c => GREEN[c] || c);
+  /* green look-alikes are listed more than once so they dominate the field */
+  const DECOYS = ['tree', 'tree', 'tree', 'bush', 'bush', 'pad', 'pad', 'clover', 'clover', 'pine', 'leaf', 'leaf',
+    'wreath', 'fern', 'yellow', 'white', 'acorn', 'cone', 'shroom', 'log', 'rock'];
+  const uri = s => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+
+  /* ---------- elements ---------- */
+  const $ = id => document.getElementById(id);
+  const board = $('board'), cv = $('cv'), ctx = cv.getContext('2d');
+  const overlay = $('overlay'), clock = $('clock'), fuse = $('fuse'), fuseBar = $('fuseBar'), slotsEl = $('slots');
+  $('targetImg').src = uri(ART.face);
+  const slots = [];
+  function addSlot() {
+    const s = document.createElement('span');
+    s.className = 'slot';
+    const im = document.createElement('img');
+    im.alt = '';
+    im.src = uri(ART.face);
+    s.appendChild(im);
+    slotsEl.appendChild(s);
+    slots.push(s);
+  }
+
+  /* ---------- state ---------- */
+  let W = 0, H = 0, dpr = 1, size = 44;
+  let raster = {};            // name -> pre-rendered canvas
+  let images = {};            // name -> HTMLImageElement
+  let sprites = [], ripples = [];
+  let mode = 'idle', left = TIME, found = 0, goal = TARGETS, team = '', who = '', last = 0;
+
+  const rnd = (a, b) => a + Math.random() * (b - a);
+
+  function rasterize() {
+    const px = Math.ceil(size * 1.2 * dpr);
+    raster = {};
+    for (const k in images) {
+      const c = document.createElement('canvas');
+      c.width = c.height = px;
+      c.getContext('2d').drawImage(images[k], 0, 0, px, px);
+      raster[k] = c;
+    }
+  }
+
+  function measure() {
+    const r = board.getBoundingClientRect();
+    W = Math.max(50, r.width); H = Math.max(50, r.height);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    const next = W < 520 ? 34 : 44;
+    if (next !== size || !raster.face) { size = next; rasterize(); }
+  }
+
+  /* jittered grid so the field starts evenly filled, then everything drifts */
+  function populate(withTargets) {
+    const cell = size * 0.78;
+    const cols = Math.max(3, Math.floor(W / cell)), rows = Math.max(3, Math.floor(H / cell));
+    const cw = W / cols, ch = H / rows;
+    const cells = [];
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) cells.push([x, y]);
+    for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
+    cells.length = Math.min(cells.length, 1100);
+    const base = size / 44 * (reduce ? 0.5 : 1);
+    sprites = cells.map(([cx, cy], i) => {
+      const target = withTargets && i < TARGETS;
+      const scale = target ? 1 : rnd(0.86, 1.08);
+      const sp = rnd(90, 200) * base, a = rnd(0, Math.PI * 2);
+      return {
+        x: (cx + 0.5) * cw + rnd(-0.15, 0.15) * cw, y: (cy + 0.5) * ch + rnd(-0.15, 0.15) * ch,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, sp, scale, r: size * scale * 0.5,
+        type: target ? 'face' : DECOYS[Math.floor(Math.random() * DECOYS.length)],
+        target, hit: 0, ph: rnd(0, 6.28), w: rnd(2.5, 6), tilt: rnd(-0.25, 0.25), turn: 0, spin: Math.random() < 0.3 ? rnd(-5, 5) : 0
+      };
+    });
+    for (let i = sprites.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sprites[i], sprites[j]] = [sprites[j], sprites[i]]; }
+  }
+
+  function update(dt) {
+    const n = sprites.length;
+    for (let i = 0; i < n; i++) {
+      const s = sprites[i];
+      if (!reduce) {
+        /* wander: the heading keeps swerving, with an occasional sudden change of direction */
+        s.turn += rnd(-30, 30) * dt;
+        if (s.turn > 6) s.turn = 6; else if (s.turn < -6) s.turn = -6;
+        let da = s.turn * dt;
+        if (Math.random() < dt * 1.2) da = rnd(-Math.PI, Math.PI);
+        const ca = Math.cos(da), sa = Math.sin(da), vx = s.vx;
+        s.vx = vx * ca - s.vy * sa; s.vy = vx * sa + s.vy * ca;
+      }
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      if (s.x < s.r) { s.x = s.r; s.vx = Math.abs(s.vx); } else if (s.x > W - s.r) { s.x = W - s.r; s.vx = -Math.abs(s.vx); }
+      if (s.y < s.r) { s.y = s.r; s.vy = Math.abs(s.vy); } else if (s.y > H - s.r) { s.y = H - s.r; s.vy = -Math.abs(s.vy); }
+      if (s.hit) s.hit += dt;
+    }
+    /* soft separation: neighbours nudge each other apart instead of piling up */
+    for (let i = 0; i < n; i++) {
+      const a = sprites[i];
+      if (a.hit) continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = sprites[j];
+        if (b.hit) continue;
+        const dx = b.x - a.x, min = (a.r + b.r) * 0.55;
+        if (dx > min || dx < -min) continue;
+        const dy = b.y - a.y;
+        if (dy > min || dy < -min) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= min * min || d2 === 0) continue;
+        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, push = (min - d) * 0.5;
+        a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+        a.vx -= nx * a.sp * 0.5; a.vy -= ny * a.sp * 0.5; b.vx += nx * b.sp * 0.5; b.vy += ny * b.sp * 0.5;
+        let m = Math.hypot(a.vx, a.vy) || 1; a.vx *= a.sp / m; a.vy *= a.sp / m;
+        m = Math.hypot(b.vx, b.vy) || 1; b.vx *= b.sp / m; b.vy *= b.sp / m;
+      }
+    }
+    for (const r of ripples) r.t += dt;
+    ripples = ripples.filter(r => r.t < 0.45);
+
+    if (mode === 'play') {
+      left -= dt;
+      if (left <= 0) { left = 0; finish(false); }
+      paintClock();
+    }
+  }
+
+  function draw(t) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const lost = mode === 'lost';
+    for (const s of sprites) {
+      const img = raster[s.type];
+      if (!img) continue;
+      let alpha = 1, k = 1;
+      if (s.hit) {
+        const p = s.hit / 0.35;
+        if (p >= 1) continue;
+        alpha = 1 - p; k = 1 + p * 0.9;
+      } else if (lost && !s.target) alpha = 0.28;
+      const ang = reduce ? s.tilt : s.tilt + t * s.spin + Math.sin(t * s.w + s.ph) * 0.9;
+      const c = Math.cos(ang) * dpr * k, sn = Math.sin(ang) * dpr * k, d = size * s.scale * (reduce ? 1 : 1 + 0.18 * Math.sin(t * s.w * 1.3 + s.ph * 2));
+      ctx.globalAlpha = alpha;
+      ctx.setTransform(c, sn, -sn, c, s.x * dpr, s.y * dpr);
+      ctx.drawImage(img, -d / 2, -d / 2, d, d);
+    }
+    ctx.globalAlpha = 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (lost) {
+      const pulse = reduce ? 0 : Math.sin(t * 6) * 3;
+      ctx.lineWidth = 4; ctx.strokeStyle = '#e2552c';
+      for (const s of sprites) if (s.target && !s.hit) { ctx.beginPath(); ctx.arc(s.x, s.y, s.r + 9 + pulse, 0, 6.3); ctx.stroke(); }
+    }
+    for (const r of ripples) {
+      const p = r.t / 0.45;
+      ctx.globalAlpha = 1 - p;
+      ctx.lineWidth = r.ok ? 5 : 3;
+      ctx.strokeStyle = r.ok ? '#f5b82e' : '#b9a58a';
+      ctx.beginPath(); ctx.arc(r.x, r.y, (r.ok ? 18 : 8) + p * (r.ok ? 34 : 16), 0, 6.3); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function paintClock() {
+    clock.firstChild.nodeValue = left.toFixed(1);
+    const low = left <= 3 && mode === 'play';
+    clock.classList.toggle('low', low);
+    fuse.classList.toggle('low', low);
+    fuseBar.style.transform = `scaleX(${left / TIME})`;
+  }
+
+  function paintSlots() {
+    while (slots.length < goal) addSlot();
+    while (slots.length > goal) slots.pop().remove();
+    slots.forEach((s, i) => s.classList.toggle('on', i < found));
+    slotsEl.setAttribute('aria-label', `찾은 개수 ${found} / ${goal}`);
+  }
+
+  /* ---------- ranking: shared store when this view has one, this device otherwise ---------- */
+  const LS = 'smellhunt-rank';
+  let localRows = [], sharedRows = [], sharedLive = false, localOnly = false, db = null, lastNewest = 0;
+  try { localRows = JSON.parse(localStorage.getItem(LS)) || []; } catch (e) {}
+  const clean = r => {
+    if (!r || typeof r.team !== 'string' || !r.team.trim()) return null;
+    const num = v => (typeof v === 'number' && isFinite(v) ? v : 0);
+    return { team: r.team.trim().slice(0, 12), who: typeof r.who === 'string' ? r.who.trim().slice(0, 12) : '', won: r.won === true, time: num(r.time), found: num(r.found), goal: num(r.goal), at: num(r.at) };
+  };
+  localRows = (Array.isArray(localRows) ? localRows : []).map(clean).filter(Boolean);
+  /* cleared runs first (fastest on top), then failed runs by how many were found */
+  const better = (a, b) => {
+    if (a.won !== b.won) return a.won ? -1 : 1;
+    if (a.won) return a.time - b.time || a.goal - b.goal;
+    return b.found - a.found || a.goal - b.goal;
+  };
+  function renderRank() {
+    const bestBy = new Map();
+    for (const r of sharedRows.concat(localRows)) {
+      const key = r.team + '|' + r.who;
+      const cur = bestBy.get(key);
+      if (!cur || better(r, cur) < 0) bestBy.set(key, r);
+    }
+    const rows = [...bestBy.values()].sort(better).slice(0, 50);
+    let newest = 0;
+    for (const r of rows) newest = Math.max(newest, r.at);
+    const fresh = newest > lastNewest && lastNewest > 0;
+    lastNewest = Math.max(lastNewest, newest);
+    fill($('liveRank'), rows, fresh ? newest : 0);
+    $('liveEmpty').hidden = rows.length > 0;
+    $('liveRank').hidden = rows.length === 0;
+    $('liveStatus').classList.toggle('on', sharedLive);
+    $('liveStatusText').textContent = sharedLive
+      ? `실시간으로 업데이트 중 · 개인별 최고 기록 · ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} 갱신`
+      : db ? '랭킹 서버에 연결하는 중입니다. 지금은 이 기기의 기록만 보입니다.'
+      : '랭킹 서버가 연결되지 않아 이 기기의 기록만 보입니다.';
+    const ol = $('rank');
+    fill(ol, rows, 0);
+    $('rankNote').textContent = localOnly ? '이번 결과는 이 기기에만 저장했습니다.'
+      : sharedLive ? '개인별 최고 기록입니다.' : '이 기기에 저장된 개인별 최고 기록입니다.';
+    const me = ol.querySelector('.me');
+    if (me) ol.scrollTop = Math.max(0, me.offsetTop - ol.clientHeight / 2);
+  }
+  function fill(ol, rows, flashAt) {
+    ol.textContent = '';
+    rows.forEach((r, i) => {
+      const li = document.createElement('li');
+      if (r.team === team && r.who === who) li.classList.add('me');
+      if (flashAt && r.at === flashAt) li.classList.add('new');
+      [['no', i + 1], ['tm', r.who ? r.who + ' (' + r.team + ')' : r.team], ['rs', r.won ? r.time.toFixed(1) + '초' : `실패 ${r.found}/${r.goal}`]].forEach(([c, v]) => {
+        const el = document.createElement('span');
+        el.className = c; el.textContent = v;
+        li.appendChild(el);
+      });
+      ol.appendChild(li);
+    });
+  }
+  function record(run) {
+    localRows.push(run);
+    if (localRows.length > 200) localRows = localRows.slice(-200);
+    try { localStorage.setItem(LS, JSON.stringify(localRows)); } catch (e) {}
+    if (db) db.collection('scores').add(run).catch(() => { localOnly = true; renderRank(); });
+  }
+  /* shared ranking lives in Firebase Firestore; config.js supplies the project settings */
+  function connect() {
+    const cfg = window.FIREBASE_CONFIG;
+    if (!cfg || !cfg.projectId || !window.firebase) { renderRank(); return; }
+    try {
+      firebase.initializeApp(cfg);
+      db = firebase.firestore();
+    } catch (e) { db = null; renderRank(); return; }
+    db.collection('scores').orderBy('at', 'desc').limit(2000).onSnapshot(snap => {
+      sharedRows = snap.docs.map(x => clean(x.data())).filter(Boolean);
+      if (!snap.metadata.fromCache) sharedLive = true;
+      renderRank();
+    }, () => { sharedLive = false; renderRank(); });
+  }
+  connect();
+
+  /* #ranking shows the live board; anything else shows the game */
+  function route() {
+    const on = location.hash === '#ranking';
+    $('live').hidden = !on;
+    if (on) renderRank();
+  }
+  $('liveFace').src = uri(ART.face);
+  addEventListener('hashchange', route);
+  renderRank();
+  route();
+
+  function start() {
+    const name = $('team').value.trim().slice(0, 12);
+    const person = $('who').value.trim().slice(0, 12);
+    $('teamErr').hidden = !!(name && person);
+    if (!name) { $('team').focus(); return; }
+    if (!person) { $('who').focus(); return; }
+    team = name;
+    who = person;
+    measure();
+    populate(true);
+    ripples = [];
+    found = 0; goal = TARGETS; left = TIME; mode = 'play';
+    paintSlots(); paintClock();
+    overlay.hidden = true;
+  }
+
+  function finish(won) {
+    mode = won ? 'won' : 'lost';
+    const time = Math.round((TIME - left) * 10) / 10, label = who ? team + ' ' + who : team;
+    if (won) {
+      $('ovTitle').textContent = '다 찾았어요!';
+      $('ovText').textContent = `${label} · ${time.toFixed(1)}초 만에 ${goal}개를 모두 찾았습니다.`;
+    } else {
+      $('ovTitle').textContent = '시간 초과';
+      $('ovText').textContent = `${label} · ${goal}개 중 ${found}개를 찾았습니다. 못 찾은 얼굴은 빨간 동그라미로 표시했어요.`;
+    }
+    localOnly = false;
+    record({ team, who, won, time, found, goal, at: Date.now() });
+    renderRank();
+    $('rankBox').hidden = false;
+    $('go').textContent = '다시 하기';
+    overlay.classList.add('end');
+    overlay.hidden = false;
+    paintClock();
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    if (mode !== 'play') return;
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    let pick = null, bestD = Infinity;
+    for (const s of sprites) {
+      if (!s.target || s.hit) continue;
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < s.r * 1.15 && d < bestD) { pick = s; bestD = d; }
+    }
+    if (pick) {
+      pick.hit = 0.0001;
+      ripples.push({ x: pick.x, y: pick.y, t: 0, ok: true });
+      found++; paintSlots();
+      if (found === goal) finish(true);
+    } else {
+      ripples.push({ x, y, t: 0, ok: false });
+      /* a wrong tap adds one more face to find: a far-away decoy turns into a face */
+      const pool = sprites.filter(s => !s.target && !s.hit && Math.hypot(s.x - x, s.y - y) > size * 3);
+      const extra = pool[Math.floor(Math.random() * pool.length)];
+      if (extra) { extra.type = 'face'; extra.target = true; extra.scale = 1; extra.r = size * 0.5; goal++; paintSlots(); }
+      board.classList.remove('shake'); void board.offsetWidth; board.classList.add('shake');
+    }
+  });
+
+  $('form').addEventListener('submit', e => { e.preventDefault(); start(); });
+
+  new ResizeObserver(() => {
+    const had = W;
+    measure();
+    if (!had) return;
+    if (mode === 'idle') populate(false);
+    else for (const s of sprites) { s.x = Math.min(Math.max(s.x, s.r), W - s.r); s.y = Math.min(Math.max(s.y, s.r), H - s.r); }
+  }).observe(board);
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000 || 0);
+    last = now;
+    update(dt); draw(now / 1000);
+    requestAnimationFrame(frame);
+  }
+
+  /* load the SVG art, then start drifting */
+  Promise.all(Object.keys(ART).map(k => new Promise(res => {
+    const im = new Image();
+    im.onload = () => { images[k] = im; res(); };
+    im.onerror = () => res();
+    im.src = uri(ART[k]);
+  }))).then(() => {
+    measure();
+    populate(false);
+    paintSlots(); paintClock();
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+
+</body>
+</html>

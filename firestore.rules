@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 누구나 랭킹을 읽고 기록을 추가할 수 있지만, 이미 올라간 기록은 고치거나 지울 수 없습니다.
+    match /scores/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['team', 'who', 'won', 'time', 'found', 'goal', 'at'])
+        && request.resource.data.team is string
+        && request.resource.data.team.size() > 0 && request.resource.data.team.size() <= 12
+        && request.resource.data.who is string
+        && request.resource.data.who.size() > 0 && request.resource.data.who.size() <= 12
+        && request.resource.data.won is bool
+        && request.resource.data.time is number
+        && request.resource.data.time >= 0 && request.resource.data.time <= 10
+        && request.resource.data.found is int && request.resource.data.goal is int
+        && request.resource.data.goal >= 5 && request.resource.data.goal <= 500
+        && request.resource.data.found >= 0 && request.resource.data.found <= request.resource.data.goal
+        && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+  }
+}
